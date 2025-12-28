@@ -1,20 +1,21 @@
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, filedialog
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
-# --- CONFIGURATION (The Scientific Theme) ---
-# Dark mode color palette similar to VS Code or PyMOL
+# --- CONFIGURATION ---
 COLORS = {
-    "bg": "#1e1e2e",        # Dark Background
-    "fg": "#cdd6f4",        # Soft White Text
-    "accent": "#89b4fa",    # Light Blue Headers
-    "input_bg": "#313244",  # Darker Input Box
-    "success": "#a6e3a1",   # Green Button
-    "clear": "#f38ba8",     # Red Button
-    "highlight": "#f9e2af"  # Yellow for stats
+    "bg": "#1e1e2e",
+    "fg": "#cdd6f4",
+    "accent": "#89b4fa",
+    "input_bg": "#313244",
+    "btn_bg": "#45475a",
+    "success": "#a6e3a1",
+    "clear": "#f38ba8",
+    "highlight": "#f9e2af"
 }
 
-# --- 1. BACKEND LOGIC (Bioinformatics) ---
-
+# --- 1. BACKEND LOGIC ---
 codon_table = {
     'AUA':'I', 'AUC':'I', 'AUU':'I', 'AUG':'M',
     'ACA':'T', 'ACC':'T', 'ACG':'T', 'ACU':'T',
@@ -35,149 +36,178 @@ codon_table = {
 }
 
 def validate_dna(dna):
-    """Ensures input only contains A, T, C, G, N."""
     allowed = set("ATCGN")
     return set(dna).issubset(allowed)
 
 def calculate_gc(dna):
-    """Calculates GC Content % (Important for PCR stability)."""
     if len(dna) == 0: return 0
-    g_count = dna.count('G')
-    c_count = dna.count('C')
-    return ((g_count + c_count) / len(dna)) * 100
+    return ((dna.count('G') + dna.count('C')) / len(dna)) * 100
+
+# --- 2. NEW FEATURES (File I/O & Graphs) ---
+
+def load_fasta():
+    """Opens a file dialog to load .fasta or .txt files"""
+    file_path = filedialog.askopenfilename(filetypes=[("FASTA files", "*.fasta"), ("Text files", "*.txt")])
+    if not file_path: return
+
+    try:
+        with open(file_path, "r") as f:
+            content = f.read()
+            
+        # Basic FASTA parsing: Skip the first line if it starts with '>'
+        lines = content.splitlines()
+        sequence = ""
+        for line in lines:
+            if not line.startswith(">"):
+                sequence += line.strip()
+        
+        # Put into text box
+        txt_input.delete("1.0", tk.END)
+        txt_input.insert(tk.END, sequence)
+        messagebox.showinfo("Success", "Sequence loaded successfully!")
+    except Exception as e:
+        messagebox.showerror("Error", f"Could not read file: {e}")
+
+def save_results():
+    """Saves the Output to a text file"""
+    rna_text = txt_rna.get("1.0", "end-1c")
+    prot_text = txt_prot.get("1.0", "end-1c")
+    
+    if not rna_text or not prot_text:
+        messagebox.showwarning("Warning", "No results to save. Run analysis first.")
+        return
+
+    file_path = filedialog.asksaveasfilename(defaultextension=".txt", 
+                                             filetypes=[("Text files", "*.txt")])
+    if not file_path: return
+
+    with open(file_path, "w") as f:
+        f.write("--- BIOSEQ ANALYZER RESULTS ---\n\n")
+        f.write(f"mRNA Sequence:\n{rna_text}\n\n")
+        f.write(f"Protein Sequence:\n{prot_text}\n")
+    
+    messagebox.showinfo("Saved", "Results saved successfully.")
+
+def draw_chart(dna):
+    """Draws a Matplotlib Pie Chart embedded in Tkinter"""
+    # Clear previous chart if exists
+    for widget in chart_frame.winfo_children():
+        widget.destroy()
+
+    # Calculate Nucleotide Counts
+    counts = [dna.count('A'), dna.count('T'), dna.count('C'), dna.count('G')]
+    labels = ['A', 'T', 'C', 'G']
+    colors = ['#ff9999','#66b3ff','#99ff99','#ffcc99'] # Light Red, Blue, Green, Orange
+
+    # Create the Figure
+    fig = Figure(figsize=(5, 3), dpi=100, facecolor=COLORS["bg"])
+    ax = fig.add_subplot(111)
+    
+    # Draw Pie Chart
+    # autopct='%1.1f%%' adds the percentage text inside the slices
+    ax.pie(counts, labels=labels, colors=colors, autopct='%1.1f%%', textprops={'color':"white"})
+    ax.set_title("Nucleotide Distribution", color="white")
+
+    # Embed in Tkinter
+    canvas = FigureCanvasTkAgg(fig, master=chart_frame)
+    canvas.draw()
+    canvas.get_tk_widget().pack()
+
+# --- 3. MAIN LOGIC ---
 
 def process_sequence():
     raw_input = txt_input.get("1.0", "end-1c")
-    # Clean: uppercase and remove newlines/spaces
     dna = raw_input.upper().replace("\n", "").replace(" ", "").strip()
     
-    if not dna:
-        messagebox.showwarning("Empty Input", "Please enter a DNA sequence.")
-        return
-
+    if not dna: return
     if not validate_dna(dna):
-        messagebox.showerror("Invalid DNA", "Sequence contains invalid characters.\nOnly A, T, C, G, and N are allowed.")
+        messagebox.showerror("Error", "Invalid DNA characters found.")
         return
 
-    # 1. TRANSCRIPTION
+    # Logic
     rna = dna.replace("T", "U")
-
-    # 2. TRANSLATION
     protein = ""
     for i in range(0, len(rna), 3):
         codon = rna[i:i+3]
         if len(codon) < 3: break
         aa = codon_table.get(codon, "?")
-        if aa == "_": break # Stop Codon logic
+        if aa == "_": break
         protein += aa
 
-    # 3. STATS
-    gc_percent = calculate_gc(dna)
-    length_bp = len(dna)
-
-    # --- UPDATE UI ---
-    
-    # Enable boxes to write
+    # UI Updates
     txt_rna.config(state=tk.NORMAL)
-    txt_prot.config(state=tk.NORMAL)
-    
-    # Clear and Write
-    txt_rna.delete("1.0", tk.END)
-    txt_rna.insert(tk.END, rna)
-    
-    txt_prot.delete("1.0", tk.END)
-    txt_prot.insert(tk.END, protein)
-    
-    # Disable boxes (Read Only)
+    txt_rna.delete("1.0", tk.END); txt_rna.insert(tk.END, rna)
     txt_rna.config(state=tk.DISABLED)
+
+    txt_prot.config(state=tk.NORMAL)
+    txt_prot.delete("1.0", tk.END); txt_prot.insert(tk.END, protein)
     txt_prot.config(state=tk.DISABLED)
 
-    # Update Stats Labels
-    lbl_len.config(text=f"Length: {length_bp} bp")
-    lbl_gc.config(text=f"GC Content: {gc_percent:.2f}%")
+    lbl_len.config(text=f"Length: {len(dna)} bp")
+    lbl_gc.config(text=f"GC Content: {calculate_gc(dna):.2f}%")
+    
+    # Trigger Chart Drawing
+    draw_chart(dna)
 
 def clear_app():
     txt_input.delete("1.0", tk.END)
-    
-    txt_rna.config(state=tk.NORMAL)
-    txt_prot.config(state=tk.NORMAL)
-    txt_rna.delete("1.0", tk.END)
-    txt_prot.delete("1.0", tk.END)
-    txt_rna.config(state=tk.DISABLED)
-    txt_prot.config(state=tk.DISABLED)
-    
+    txt_rna.config(state=tk.NORMAL); txt_rna.delete("1.0", tk.END); txt_rna.config(state=tk.DISABLED)
+    txt_prot.config(state=tk.NORMAL); txt_prot.delete("1.0", tk.END); txt_prot.config(state=tk.DISABLED)
     lbl_len.config(text="Length: 0 bp")
     lbl_gc.config(text="GC Content: 0%")
+    # Clear Chart
+    for widget in chart_frame.winfo_children(): widget.destroy()
 
-# --- 2. GUI SETUP (Frontend) ---
+# --- 4. GUI LAYOUT ---
 
 root = tk.Tk()
-root.title("BioSeq Analyzer Pro")
-root.geometry("600x750")
+root.title("BioSeq Analyzer v2.0")
+root.geometry("700x900") # Taller window for the graph
 root.configure(bg=COLORS["bg"])
 
-# --- HEADER ---
-header_frame = tk.Frame(root, bg=COLORS["bg"], pady=20)
-header_frame.pack(fill="x")
+# Header
+tk.Label(root, text="GENOMIC SEQUENCE ANALYZER PRO", font=("Verdana", 16, "bold"), bg=COLORS["bg"], fg=COLORS["accent"]).pack(pady=10)
 
-tk.Label(header_frame, text="GENOMIC SEQUENCE ANALYZER", 
-         font=("Verdana", 16, "bold"), bg=COLORS["bg"], fg=COLORS["accent"]).pack()
-tk.Label(header_frame, text="Transcription | Translation | Statistics", 
-         font=("Arial", 10, "italic"), bg=COLORS["bg"], fg="gray").pack()
+# Input Frame
+input_frame = tk.LabelFrame(root, text=" Input (Manual or FASTA) ", bg=COLORS["bg"], fg="white")
+input_frame.pack(fill="x", padx=10)
 
-# --- INPUT SECTION ---
-input_frame = tk.LabelFrame(root, text=" Input: DNA Coding Strand (5' -> 3') ", 
-                            bg=COLORS["bg"], fg=COLORS["fg"], font=("Arial", 10, "bold"), padx=15, pady=15)
-input_frame.pack(fill="x", padx=20, pady=10)
+# File Import Button (Small button inside Input Frame)
+btn_import = tk.Button(input_frame, text="📂 Load FASTA File", command=load_fasta, bg=COLORS["btn_bg"], fg="white")
+btn_import.pack(anchor="ne", padx=5, pady=2)
 
-txt_input = tk.Text(input_frame, height=4, bg=COLORS["input_bg"], fg="white", 
-                    insertbackground="white", borderwidth=0, font=("Consolas", 11))
-txt_input.pack(fill="x")
+txt_input = tk.Text(input_frame, height=4, bg=COLORS["input_bg"], fg="white", insertbackground="white")
+txt_input.pack(fill="x", padx=5, pady=5)
 
-# --- ACTION BUTTONS ---
-btn_frame = tk.Frame(root, bg=COLORS["bg"], pady=5)
-btn_frame.pack()
+# Buttons
+btn_frame = tk.Frame(root, bg=COLORS["bg"])
+btn_frame.pack(pady=5)
+tk.Button(btn_frame, text="RUN ANALYSIS", command=process_sequence, bg=COLORS["success"], font=("Arial", 10, "bold")).pack(side=tk.LEFT, padx=5)
+tk.Button(btn_frame, text="RESET", command=clear_app, bg=COLORS["clear"]).pack(side=tk.LEFT, padx=5)
+tk.Button(btn_frame, text="💾 Save Results", command=save_results, bg=COLORS["btn_bg"], fg="white").pack(side=tk.LEFT, padx=5)
 
-btn_run = tk.Button(btn_frame, text="ANALYZE SEQUENCE", command=process_sequence,
-                    bg=COLORS["success"], fg="#1e1e2e", font=("Arial", 11, "bold"), 
-                    padx=20, pady=5, borderwidth=0, cursor="hand2")
-btn_run.pack(side=tk.LEFT, padx=10)
-
-btn_clr = tk.Button(btn_frame, text="RESET", command=clear_app,
-                    bg=COLORS["clear"], fg="#1e1e2e", font=("Arial", 11, "bold"), 
-                    padx=20, pady=5, borderwidth=0, cursor="hand2")
-btn_clr.pack(side=tk.LEFT, padx=10)
-
-# --- STATS PANEL (New Feature) ---
-stats_frame = tk.Frame(root, bg=COLORS["input_bg"], pady=10)
-stats_frame.pack(fill="x", padx=20, pady=10)
-
-lbl_len = tk.Label(stats_frame, text="Length: 0 bp", bg=COLORS["input_bg"], 
-                   fg=COLORS["highlight"], font=("Consolas", 12, "bold"))
+# Stats
+stats_frame = tk.Frame(root, bg=COLORS["input_bg"])
+stats_frame.pack(fill="x", padx=10, pady=5)
+lbl_len = tk.Label(stats_frame, text="Length: 0 bp", bg=COLORS["input_bg"], fg=COLORS["highlight"], font=("Consolas", 11, "bold"))
 lbl_len.pack(side=tk.LEFT, expand=True)
-
-lbl_gc = tk.Label(stats_frame, text="GC Content: 0%", bg=COLORS["input_bg"], 
-                  fg=COLORS["highlight"], font=("Consolas", 12, "bold"))
+lbl_gc = tk.Label(stats_frame, text="GC Content: 0%", bg=COLORS["input_bg"], fg=COLORS["highlight"], font=("Consolas", 11, "bold"))
 lbl_gc.pack(side=tk.LEFT, expand=True)
 
-# --- OUTPUT SECTION ---
-output_frame = tk.LabelFrame(root, text=" Results ", 
-                             bg=COLORS["bg"], fg=COLORS["fg"], font=("Arial", 10, "bold"), padx=15, pady=15)
-output_frame.pack(fill="both", expand=True, padx=20, pady=10)
+# Output
+output_frame = tk.LabelFrame(root, text=" Analysis Results ", bg=COLORS["bg"], fg="white")
+output_frame.pack(fill="x", padx=10, pady=5)
 
-# RNA
-tk.Label(output_frame, text="mRNA Sequence:", bg=COLORS["bg"], fg=COLORS["accent"], anchor="w").pack(fill="x")
-txt_rna = tk.Text(output_frame, height=3, bg=COLORS["bg"], fg="#a6adc8", 
-                  state=tk.DISABLED, borderwidth=1, relief="flat", font=("Consolas", 10))
-txt_rna.pack(fill="x", pady=(0, 10))
+tk.Label(output_frame, text="mRNA:", bg=COLORS["bg"], fg=COLORS["accent"]).pack(anchor="w")
+txt_rna = tk.Text(output_frame, height=3, bg=COLORS["bg"], fg="#a6adc8", state=tk.DISABLED)
+txt_rna.pack(fill="x")
 
-# Protein
-tk.Label(output_frame, text="Peptide Chain (Amino Acids):", bg=COLORS["bg"], fg=COLORS["accent"], anchor="w").pack(fill="x")
-txt_prot = tk.Text(output_frame, height=3, bg=COLORS["bg"], fg="#f9e2af", 
-                   state=tk.DISABLED, borderwidth=1, relief="flat", font=("Consolas", 10))
+tk.Label(output_frame, text="Protein:", bg=COLORS["bg"], fg=COLORS["accent"]).pack(anchor="w")
+txt_prot = tk.Text(output_frame, height=3, bg=COLORS["bg"], fg="#f9e2af", state=tk.DISABLED)
 txt_prot.pack(fill="x")
 
-# --- FOOTER ---
-tk.Label(root, text="© 2025 BioComp Module v1.0", bg=COLORS["bg"], fg="#585b70", font=("Arial", 8)).pack(pady=10)
+# Chart Area
+chart_frame = tk.Frame(root, bg=COLORS["bg"])
+chart_frame.pack(fill="both", expand=True, padx=10, pady=10)
 
 root.mainloop()
